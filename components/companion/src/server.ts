@@ -9,6 +9,11 @@ import { RuntimeClient, RuntimeError } from './runtime-client.js';
 import { CompanionSessionState } from './session-state.js';
 import { TOOL_MODE_POLICY } from './mode-policy.js';
 import type { JsonObject, JsonValue } from './types.js';
+import {
+  NativeReadRequestSchema, NativeReadPageSchema,
+  NativeCommandRequestSchema, NativeCommandReceiptSchema,
+  NativeFocusRequestSchema, NativeFocusReceiptSchema, NativePositionSchema
+} from './generated/native-envelope.js';
 
 const companionVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -160,6 +165,16 @@ const keyDescriptorSchema = z.object({
   modifiers: z.number().int().optional()
 });
 const pipelineStepSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('world.navigate'), destination: NativePositionSchema.optional(),
+    followEntity: z.string().uuid().optional(), stopDistance: z.number().int().min(1).max(5).optional() })
+    .refine(step => step.followEntity ? step.destination === undefined
+      : step.destination !== undefined && step.stopDistance === undefined, 'Select a destination or a loaded entity'),
+  z.strictObject({ type: z.literal('world.find'),
+    blockId: z.string().regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/).optional(),
+    entityType: z.string().regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/).optional() })
+    .refine(step => (step.blockId === undefined) !== (step.entityType === undefined), 'Select one native registry ID'),
+  z.strictObject({ type: z.literal('world.eat') }),
+  z.strictObject({ type: z.literal('world.pickup'), itemEntity: z.string().uuid() }),
   z.object({ type: z.literal('world.action'), targetRef: z.string().startsWith('world:').max(80), action: z.enum(['aim', 'attack', 'use', 'mine', 'use_hold', 'place']), holdMs: z.number().int().min(50).max(10000).optional(), hand: z.enum(['main_hand','off_hand']).optional(), face: z.enum(['up','down','north','south','east','west']).optional(), hit: z.object({u:z.number().min(.05).max(.95).optional(),v:z.number().min(.05).max(.95).optional()}).strict().optional(), entityHit:z.object({x:z.number().min(.05).max(.95),y:z.number().min(.05).max(.95),z:z.number().min(.05).max(.95)}).strict().optional(), expectedDestinationBlockId:z.string().max(256).regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/).optional() }).strict(),
   z.object({ type: z.literal('delay'), durationMs: z.number().int().min(0).max(60_000) }),
   z.object({ type: z.literal('mouse.move'), x: z.number(), y: z.number(), motion: z.enum(['paced','direct']).optional() }),
@@ -324,6 +339,39 @@ export function buildServer(config: CompanionConfig): McpServer {
     description: 'Read runtime-verified Target capabilities and current Dedicated Server Peer negotiation state.',
     annotations: readAnnotations
   }, async () => asToolResult(() => client.json('GET', '/v0/capabilities')));
+
+  server.registerTool('minecraft_read_native', {
+    _meta: { 'minecraft/modePolicy': TOOL_MODE_POLICY.minecraft_read_native },
+    title: 'Read Native Minecraft Objects',
+    description: 'Read one page of native Minecraft objects, names and content. Follow nextOffset with the observed revision. If the view changed the returned offset resets to zero.',
+    inputSchema: NativeReadRequestSchema,
+    annotations: readAnnotations
+  }, async (args) => asToolResult(async () => {
+    const result = await client.json('POST', '/v0/native/read', args as JsonObject);
+    NativeReadPageSchema.parse(result);
+    return result;
+  }));
+
+  server.registerTool('minecraft_command_native', {
+    _meta: { 'minecraft/modePolicy': TOOL_MODE_POLICY.minecraft_command_native },
+    title: 'Run a Native Minecraft Command',
+    description: 'Use the observed world resource revision to execute a native command as Agent on an owned server. Ordinary servers support one revision-bound absolute setblock using the current player command tree; submitted does not confirm the effect. Direct edits cover native health, food and velocity on the server owner. Executed commands return native count and component feedback.',
+    inputSchema: NativeCommandRequestSchema,
+    annotations: actionAnnotations
+  }, async (args) => asToolResult(async () => {
+    const result = await client.json('POST', '/v0/native/command', args as JsonObject);
+    NativeCommandReceiptSchema.parse(result);
+    return result;
+  }));
+
+  server.registerTool('minecraft_focus_native_ui', {
+    _meta: { 'minecraft/modePolicy': TOOL_MODE_POLICY.minecraft_focus_native_ui },
+    title: 'Focus a Native Minecraft Control',
+    description: 'Use a native focus path to bring an already identified control into view. Can change real keyboard focus in OPERATE or TAKEOVER.',
+    inputSchema: NativeFocusRequestSchema,
+    annotations: safeActionAnnotations
+  }, async (args) => asToolResult(async () =>
+    NativeFocusReceiptSchema.parse(await client.json('POST', '/v0/native/focus', args))));
 
   server.registerTool('minecraft_server_console', {
     _meta: { 'minecraft/modePolicy': TOOL_MODE_POLICY.minecraft_server_console },

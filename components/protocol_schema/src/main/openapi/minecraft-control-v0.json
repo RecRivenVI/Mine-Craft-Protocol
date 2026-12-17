@@ -41,6 +41,138 @@
     "description": "Existing lifecycle/input/screen events plus explicitly requested USER world.player.state client-tick pose. The pose stream requires read/event, types=[world.player.state] or namespaces=[world], at most once per actual client tick and only a connected local player; default all-events does not include the high-frequency stream. Each pose carries streamContext generation/opaqueId, sourceTick/sample time, xyz/yaw/pitch/onGround/velocityXYZ, no server/NBT fields. Paused gameplay may repeat the same pose; wall-clock rate depends on native tick scheduling and load. Bearer authentication and per-category read authorization are required at publication, replay and send. Old-context frames cannot replay and require gap/resync. Block-change streaming is not implemented. HTTP paths below do not model WebSocket frames."
   },
   "paths": {
+    "/v0/native/read": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RuntimeInstance"
+        }
+      ],
+      "post": {
+        "operationId": "nativeRead",
+        "summary": "Read a bounded page of native objects without changing focus or loading a chunk.",
+        "x-agent-mode": "READ_COMPATIBLE",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeReadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeReadPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Native error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v0/native/command": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RuntimeInstance"
+        }
+      ],
+      "post": {
+        "operationId": "nativeCommand",
+        "summary": "Apply a native server command as Agent after checking the selected resource revision.",
+        "x-agent-mode": "OPERATE_OR_TAKEOVER",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeCommandRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeCommandReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Native error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v0/native/focus": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RuntimeInstance"
+        }
+      ],
+      "post": {
+        "operationId": "nativeFocus",
+        "summary": "Use a native focus path to bring an already identified element into view.",
+        "x-agent-mode": "OPERATE_OR_TAKEOVER",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeFocusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Native result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeFocusReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Native error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v0/extensions/resources": {
       "parameters": [
         {
@@ -3619,6 +3751,452 @@
       }
     },
     "schemas": {
+      "NativeErrorKind": {
+        "type": "string",
+        "enum": [
+          "permission_denied",
+          "expired",
+          "limit_exceeded",
+          "unsupported"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeReadKind": {
+        "type": "string",
+        "enum": [
+          "screen",
+          "block",
+          "block_entity",
+          "item",
+          "entity",
+          "brain",
+          "ticks",
+          "registry",
+          "environment",
+          "world_parts",
+          "extension_provider"
+        ],
+        "x-native-envelope": true
+      },
+      "NativePosition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeIdentity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "registry": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          },
+          "dimension": {
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/NativePosition"
+          },
+          "handle": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "x-native-envelope": true
+      },
+      "NativeName": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "x-native-json": true,
+            "description": "Unmodified JSON produced by the selected Minecraft version."
+          },
+          "rendered": {
+            "type": "string"
+          },
+          "internalName": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "unmapped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "unmapped"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeBounds": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeObject": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/NativeIdentity"
+          },
+          "name": {
+            "$ref": "#/components/schemas/NativeName"
+          },
+          "parentHandle": {
+            "type": "string"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/NativeBounds"
+          },
+          "onScreen": {
+            "type": "boolean"
+          },
+          "clipped": {
+            "type": "boolean"
+          },
+          "occludedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "x-native-json": true,
+            "description": "Unmodified JSON produced by the selected Minecraft version."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "damage": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "identity",
+          "name",
+          "actions"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeRevision": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "epoch": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "epoch",
+          "sequence"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeReadRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/NativeReadKind"
+          },
+          "target": {
+            "$ref": "#/components/schemas/NativeIdentity"
+          },
+          "query": {
+            "x-native-json": true,
+            "description": "Detached query for the selected registered extension Provider."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/NativeRevision"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeReadPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "minecraft": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NativeReadKind"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/NativeRevision"
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NativeObject"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "nextOffset": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "minecraft",
+          "kind",
+          "revision",
+          "objects",
+          "offset"
+        ],
+        "x-native-envelope": true,
+        "x-native-output": true
+      },
+      "NativeVelocity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "x": {"type": "number", "format": "double"},
+          "y": {"type": "number", "format": "double"},
+          "z": {"type": "number", "format": "double"}
+        },
+        "required": ["x", "y", "z"],
+        "x-native-envelope": true
+      },
+      "NativeDirectEdit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "health": {"type": "number", "format": "double", "minimum": 0},
+          "food": {"type": "integer", "format": "int32", "minimum": 0, "maximum": 20},
+          "velocity": {"$ref": "#/components/schemas/NativeVelocity"}
+        },
+        "minProperties": 1,
+        "x-native-envelope": true
+      },
+      "NativeCommandRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direct": {
+            "$ref": "#/components/schemas/NativeDirectEdit"
+          },
+          "includeEvidence": {
+            "type": "boolean",
+            "description": "Include the evidence classification of an admitted mutation."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NativeReadKind"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/NativeIdentity"
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/NativeRevision"
+          }
+        },
+        "required": [
+          "kind",
+          "resource",
+          "expectedRevision"
+        ],
+        "oneOf": [
+          {"required": ["command"]},
+          {"required": ["direct"]}
+        ],
+        "x-native-envelope": true
+      },
+      "NativeCommandReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "evidenceAuthority": {"type": "string"},
+          "outcome": {
+            "type": "string",
+            "description": "Native command executed, remote command submitted, or direct native edit applied."
+          },
+          "successCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Omitted when the ordinary remote server has not provided a correlated result."
+          },
+          "feedback": {
+            "type": "array",
+            "items": {
+              "x-native-json": true,
+              "description": "Unmodified JSON produced by the selected Minecraft version."
+            }
+          },
+          "minecraft": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "feedback",
+          "minecraft"
+        ],
+        "x-native-envelope": true,
+        "x-native-output": true
+      },
+      "NativeFocusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "$ref": "#/components/schemas/NativeRevision"
+          }
+        },
+        "required": [
+          "handle",
+          "expectedRevision"
+        ],
+        "x-native-envelope": true
+      },
+      "NativeFocusReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "minecraft": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "focused",
+          "minecraft"
+        ],
+        "x-native-envelope": true,
+        "x-native-output": true
+      },
+      "NativeError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/NativeErrorKind"
+          },
+          "message": {
+            "type": "string"
+          },
+          "nativeMessage": {
+            "x-native-json": true,
+            "description": "Unmodified JSON produced by the selected Minecraft version."
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message",
+          "requestId"
+        ],
+        "x-native-envelope": true
+      },
       "ExtensionCatalog": {
         "type": "object",
         "required": [
@@ -11046,6 +11624,11 @@
             "type": "boolean",
             "description": "For input pipelines, true only when command provenance collection has ended. May remain false after cancellation while native cleanup is pending, or after cleanup failure. Not server execution acknowledgement, effect confirmation or proof that held input is zero. Absent for operations without this source."
           },
+          "skillProgress": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Most recent navigation checkpoint. Only the operation state determines whether it has terminated."
+          },
           "errorCode": {
             "type": "string"
           },
@@ -11556,6 +12139,34 @@
         ],
         "description": "Versioned V0 macro step. Fields depend on type; unknown types fail before execution. All steps require input, TAKEOVER and the existing Lease. ui.action/ui.drag additionally require ui; wait.until/assert.that additionally require read and the condition domain/category permissions (UI requires ui, event requires event). The entire plan is authorized before input and steps recheck at execution; modes never grant scopes. world.action requires targetRef and action=aim|attack|use|mine|use_hold|place. It serializes with other input, aims through Vanilla relative deltas and freshly picks before routed press. Effects are not guaranteed; confirm with observation. No Debug fallback. mine/use_hold accept holdMs 50..10000 (defaults 5000/1000). place requires face, optional hit u/v 0.05..0.95 and expectedDestinationBlockId. Block use optionally accepts face/hit to select a native sub-surface; these UV values project onto the actual outline, never screen coordinates. Every native held interaction is target/context guarded. Cancel releases input, not rollback: bow release can fire. Mining completion is client prediction only. use_hold hand=main_hand|off_hand (default main_hand); off_hand requires empty main hand, and actual native use hand is verified. Mining tracks bounded synchronous native destruction, including pre-break fluid replacement and neighbor changes; not server confirmation.",
         "properties": {
+          "blockId": {
+            "type": "string",
+            "description": "world.find selects one native block ID or entity type."
+          },
+          "entityType": {
+            "type": "string",
+            "description": "world.find selects one native entity type or block ID."
+          },
+          "destination": {
+            "$ref": "#/components/schemas/NativePosition"
+          },
+          "followEntity": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Loaded entity UUID for world.navigate; mutually exclusive with destination."
+          },
+          "itemEntity": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A loaded dropped-item entity UUID for world.pickup."
+          },
+          "stopDistance": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "default": 2,
+            "description": "Cardinal block distance from a tracked entity."
+          },
           "read":{"$ref":"#/components/schemas/ProviderReadRequest","description":"state.read only: USER provider readback; DEBUG remains a separately authorized State Frame. Runs at this step, not atomically with preceding input."},
           "fromOffset": {
             "$ref": "#/components/schemas/UiOffset"
@@ -11594,7 +12205,11 @@
               "wait.until",
               "assert.that",
               "state.read",
-              "world.action"
+              "world.action",
+              "world.navigate",
+              "world.find",
+              "world.eat",
+              "world.pickup"
             ]
           },
           "durationMs": {

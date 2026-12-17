@@ -1,13 +1,14 @@
 [all]
 width = 2560
 height = 1440
+jvm-args = ["-Dmine_craft_protocol.developmentScopes=true"]
 
 [client]
-jvm-args = ["-Dmine_craft_protocol.disablePauseOnLostFocus=true"]
+jvm-args = ["-Dmine_craft_protocol.disablePauseOnLostFocus=true", "-Dmine_craft_protocol.developmentScopes=true"]
 mods = ["customskinloader-bootstrap"]
 
 [client-multiplayer]
-jvm-args = ["-Dmine_craft_protocol.disablePauseOnLostFocus=true"]
+jvm-args = ["-Dmine_craft_protocol.disablePauseOnLostFocus=true", "-Dmine_craft_protocol.developmentScopes=true"]
 mods = ["customskinloader-bootstrap"]
 
 [targets."1.20.1-forge".client]

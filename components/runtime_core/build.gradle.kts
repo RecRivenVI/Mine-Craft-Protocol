@@ -4,6 +4,18 @@ group = "io.github.recrivenvi.minecraftprotocol"
 
 version = "0.0.1"
 
+val protocolSource = layout.projectDirectory.dir("../protocol_schema")
+val nativeEnvelopeSource = layout.buildDirectory.dir("generated/sources/native-envelope")
+val generateNativeEnvelope by
+    tasks.registering(Exec::class) {
+        val script = protocolSource.file("generate-native-envelope.mjs")
+        inputs.files(script, protocolSource.file("src/main/openapi/minecraft-control-v0.json"))
+        outputs.dir(nativeEnvelopeSource)
+        commandLine("node", script.asFile, "java", nativeEnvelopeSource.get().asFile)
+    }
+
+sourceSets.main { java.srcDir(files(nativeEnvelopeSource).builtBy(generateNativeEnvelope)) }
+
 repositories {
     mavenCentral()
     maven("https://repo.spongepowered.org/repository/maven-public/") {

@@ -18,6 +18,7 @@ build/
 /local.toml
 /components/companion/node_modules/
 /components/companion/dist/
+/components/companion/src/generated/
 /components/companion/coverage/
 /validations/*/instance/
 /.vscode/launch.json

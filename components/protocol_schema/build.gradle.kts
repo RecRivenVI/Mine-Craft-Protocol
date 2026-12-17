@@ -50,15 +50,24 @@ val generateProtocol by tasks.registering {
     dependsOn(generateJavaProtocol, generateTypeScriptProtocol)
 }
 
+val generateNativeReference by
+    tasks.registering(Exec::class) {
+        val script = layout.projectDirectory.file("generate-native-envelope.mjs")
+        val output = layout.buildDirectory.file("generated/reference/protocol-native_envelope.md")
+        inputs.files(script, specification)
+        outputs.file(output)
+        commandLine("node", script.asFile, "reference", output.get().asFile)
+    }
+
 tasks.named("assemble") {
-    dependsOn(generateProtocol)
+    dependsOn(generateProtocol, generateNativeReference)
 }
 
 val test by tasks.registering {
     group = "verification"
     description =
         "Validates V0 and verifies that both generated model families are available at the component path."
-    dependsOn("openApiValidate", generateProtocol)
+    dependsOn("openApiValidate", generateProtocol, generateNativeReference)
     doLast {
         val javaRoot =
             layout.buildDirectory

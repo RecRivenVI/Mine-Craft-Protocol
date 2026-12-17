@@ -27,3 +27,5 @@ components {
     tool("validation_tools")
     tool("extensionpacks")
 }
+
+compliance { vocabulary("documents/project", "ledger") }

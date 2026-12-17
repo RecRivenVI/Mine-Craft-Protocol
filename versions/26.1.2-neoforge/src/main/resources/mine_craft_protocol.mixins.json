@@ -16,6 +16,8 @@
         "MobEffectInstanceAccessor"
     ],
     "client": [
+        "NativeContainerNarrationMixin",
+        "NativeAdvancementNarrationMixin",
         "WorldPickInvoker",
         "WorldChunkRevisionMixin",
         "HudUiAccessor",

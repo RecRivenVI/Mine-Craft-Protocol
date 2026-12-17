@@ -3,6 +3,7 @@ package io.github.recrivenvi.minecraftprotocol.core;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
 import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import io.github.recrivenvi.minecraftprotocol.safety.CancellableWork;
 import io.netty.bootstrap.ServerBootstrap;
@@ -65,6 +66,9 @@ import java.util.function.Supplier;
 
 public final class RuntimeTransport implements AutoCloseable {
     private static final Gson GSON = new Gson();
+    private static final Set<String> NATIVE_ENVELOPE_PATHS =
+            Set.of("/v0/native/read", "/v0/native/command", "/v0/native/focus");
+    private final NativeSurface nativeSurface;
     private static final int MAX_BODY_BYTES = 1024 * 1024;
     private static final AttributeKey<String> CONTROL_LEASE_CHANNEL =
             AttributeKey.valueOf("mine_craft_protocol-control-lease");
@@ -207,6 +211,7 @@ public final class RuntimeTransport implements AutoCloseable {
             int port,
             String targetId,
             RuntimeEndpoint endpoint) {
+        this.nativeSurface = new NativeSurface(targetId);
         this.service = service;
         this.token = token;
         this.port = RuntimeEndpoint.requireHttpBindPort(port);
@@ -710,7 +715,9 @@ public final class RuntimeTransport implements AutoCloseable {
                         auditConnectionId(context.channel()),
                         new QueryStringDecoder(request.uri()).path(),
                         "rejected");
-                sendError(context, requestId, throwable);
+                if (NATIVE_ENVELOPE_PATHS.contains(new QueryStringDecoder(request.uri()).path()))
+                    sendNativeError(context, requestId, throwable);
+                else sendError(context, requestId, throwable);
                 ReferenceCountUtil.release(message);
             }
         }
@@ -776,7 +783,9 @@ public final class RuntimeTransport implements AutoCloseable {
                 String requestId = safeRequestId(request);
                 protocolState.audit(
                         requestId, auditConnectionId(context.channel()), path, "rejected");
-                sendError(context, requestId, throwable);
+                if (NATIVE_ENVELOPE_PATHS.contains(path))
+                    sendNativeError(context, requestId, throwable);
+                else sendError(context, requestId, throwable);
             }
         }
 
@@ -786,6 +795,108 @@ public final class RuntimeTransport implements AutoCloseable {
                 QueryStringDecoder uri,
                 String path,
                 ProtocolState.RequestMetadata metadata) {
+            if (NATIVE_ENVELOPE_PATHS.contains(path)) {
+                if (request.method() != HttpMethod.POST)
+                    throw NativeSurface.unsupported("This native route requires POST");
+                JsonObject body = jsonBody(request);
+                var future =
+                        switch (path) {
+                            case "/v0/native/read" -> {
+                                protocolState.requireScope("read");
+                                var query =
+                                        NativeSurface.validate(
+                                                GSON.fromJson(body, NativeReadRequest.class));
+                                protocolState.requireScope(
+                                        query.kind() == NativeReadKind.SCREEN
+                                                ? "ui"
+                                                : "debug.world.read");
+                                var capture =
+                                        query.kind() == NativeReadKind.EXTENSION_PROVIDER
+                                                ? nativeExtensionProvider(query)
+                                                : service.nativeRead(query);
+                                yield capture.thenApply(
+                                        snapshot ->
+                                                GSON.toJsonTree(nativeSurface.page(query, snapshot))
+                                                        .getAsJsonObject());
+                            }
+                            case "/v0/native/command" -> {
+                                protocolState.requireScope("debug.world");
+                                var command =
+                                        NativeSurface.validate(
+                                                GSON.fromJson(body, NativeCommandRequest.class));
+                                if (command.direct() == null) protocolState.requireScope("command");
+                                var admitted = new java.util.concurrent.atomic.AtomicBoolean();
+                                yield protocolState.operate(
+                                        work ->
+                                                service.nativeCommand(
+                                                                command,
+                                                                snapshot -> {
+                                                                    nativeSurface.requireRevision(
+                                                                            snapshot,
+                                                                            command
+                                                                                    .expectedRevision());
+                                                                    if (!admitted.compareAndSet(
+                                                                            false, true)) return;
+                                                                    var evidence = new JsonObject();
+                                                                    evidence.addProperty(
+                                                                            "requestId",
+                                                                            metadata.requestId());
+                                                                    evidence.addProperty(
+                                                                            "nativeEffectConfirmed",
+                                                                            false);
+                                                                    recording.contaminate(
+                                                                            "DEBUG_PRIVILEGED",
+                                                                            "native.command.admitted",
+                                                                            evidence);
+                                                                },
+                                                                work)
+                                                        .thenApply(
+                                                                value -> {
+                                                                    var response =
+                                                                            GSON.toJsonTree(value)
+                                                                                    .getAsJsonObject();
+                                                                    if (Boolean.TRUE.equals(
+                                                                            command
+                                                                                    .includeEvidence()))
+                                                                        response.addProperty(
+                                                                                "evidenceAuthority",
+                                                                                "DEBUG_PRIVILEGED");
+                                                                    return response;
+                                                                }));
+                            }
+                            default -> {
+                                protocolState.requireScope("ui");
+                                protocolState.requireScope("control");
+                                var focus = GSON.fromJson(body, NativeFocusRequest.class);
+                                if (focus.handle() == null
+                                        || focus.handle().isBlank()
+                                        || focus.expectedRevision() == null)
+                                    throw NativeSurface.unsupported(
+                                            "Focus requires an observed handle and revision");
+                                yield protocolState.operate(
+                                        work ->
+                                                service.nativeFocus(
+                                                                focus,
+                                                                snapshot ->
+                                                                        nativeSurface
+                                                                                .requireRevision(
+                                                                                        snapshot,
+                                                                                        focus
+                                                                                                .expectedRevision()),
+                                                                work)
+                                                        .thenApply(
+                                                                value ->
+                                                                        GSON.toJsonTree(value)
+                                                                                .getAsJsonObject()));
+                            }
+                        };
+                sendNativeFuture(
+                        context,
+                        metadata,
+                        path,
+                        protocolState.applyDeadline(future, metadata.deadlineAtMillis()));
+                return;
+            }
             if ((service instanceof HeadlessRuntimeService)) {
                 if (path.equals("/v0/control/acquire") || path.equals("/v0/control/renew")) {
                     protocolState.requireScope("control");
@@ -3365,6 +3476,135 @@ public final class RuntimeTransport implements AutoCloseable {
                 context,
                 requestId,
                 GSON.toJson(json).getBytes(CharsetUtil.UTF_8),
+                "application/json; charset=utf-8",
+                HttpResponseStatus.valueOf(status));
+    }
+
+    private CompletableFuture<NativeSurface.Snapshot> nativeExtensionProvider(
+            NativeReadRequest request) {
+        String id = request.target().id();
+        if (id == null || request.query() != null && !request.query().isJsonObject())
+            throw NativeSurface.unsupported(
+                    "An installed Provider ID and a detached query object are required");
+        var descriptor =
+                extensions.snapshot().stream()
+                        .map(provider -> provider.descriptor())
+                        .filter(value -> value.providerId().equals(id))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        NativeSurface.unsupported(
+                                                "Unknown installed extension Provider"));
+        for (String scope : descriptor.requiredScopes()) protocolState.requireScope(scope);
+        String perspective =
+                descriptor.perspectives().contains("client_known")
+                        ? "client_known"
+                        : "server_authoritative";
+        var providerQuery = new JsonObject();
+        providerQuery.addProperty("category", "DEBUG");
+        providerQuery.addProperty("perspective", perspective);
+        providerQuery.addProperty("includeProviderData", true);
+        providerQuery.add("domains", GSON.toJsonTree(java.util.List.of("providers")));
+        providerQuery.add("providerIds", GSON.toJsonTree(java.util.List.of(id)));
+        if (request.query() != null) providerQuery.add("providerQuery", request.query().deepCopy());
+        return CancellableWork.map(
+                worldReads.deepServer(providerQuery),
+                response -> {
+                    var results = response.getAsJsonArray("providers");
+                    if (results == null || results.isEmpty())
+                        throw NativeSurface.expired(
+                                "Installed extension Provider is no longer present");
+                    var captured = results.get(0).getAsJsonObject();
+                    if (!captured.has("data"))
+                        throw NativeSurface.unsupported(
+                                captured.has("reason")
+                                        ? captured.get("reason").getAsString()
+                                        : "Extension Provider returned no data");
+                    var identity = new NativeIdentity(null, id, null, null, null, null);
+                    var name =
+                            new NativeName(
+                                    null, null, id, null, java.util.List.of("display", "kind"));
+                    return new NativeSurface.Snapshot(
+                            "extension-provider:" + id + ":" + providerQuery,
+                            Integer.toHexString(System.identityHashCode(extensions)),
+                            java.util.List.of(
+                                    new NativeObject(
+                                            identity,
+                                            name,
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                            java.util.List.of(),
+                                            captured.get("data"),
+                                            null,
+                                            null)));
+                });
+    }
+
+    private void sendNativeFuture(
+            ChannelHandlerContext context,
+            ProtocolState.RequestMetadata metadata,
+            String path,
+            CompletableFuture<JsonObject> future) {
+        this.activeResponses.incrementAndGet();
+        future.whenComplete(
+                (json, failure) -> {
+                    this.activeResponses.decrementAndGet();
+                    if (failure == null) sendImmediate(context, metadata, path, json);
+                    else {
+                        protocolState.audit(
+                                metadata.requestId(),
+                                auditConnectionId(context.channel()),
+                                path,
+                                "failed");
+                        sendNativeError(context, metadata.requestId(), failure);
+                    }
+                });
+    }
+
+    private void sendNativeError(
+            ChannelHandlerContext context, String requestId, Throwable throwable) {
+        Throwable error = unwrap(throwable);
+        NativeErrorKind kind = NativeErrorKind.UNSUPPORTED;
+        com.google.gson.JsonElement message = null;
+        if (error instanceof NativeSurface.Failure failure) {
+            kind = failure.kind();
+            message = failure.nativeMessage();
+        } else if (error instanceof TimeoutException || error instanceof CancellationException) {
+            kind = NativeErrorKind.EXPIRED;
+        } else if (error instanceof AgentControlSession.ModeException mode) {
+            kind =
+                    mode.code().equals("OPERATE_REQUIRED")
+                            ? NativeErrorKind.PERMISSION_DENIED
+                            : NativeErrorKind.EXPIRED;
+        } else if (error instanceof ProtocolState.ProtocolException failure) {
+            int status = failure.httpStatus();
+            if (status == 401 || status == 403) kind = NativeErrorKind.PERMISSION_DENIED;
+            else if (status == 408
+                    || status == 410
+                    || failure.code().equals("RUNTIME_INSTANCE_MISMATCH"))
+                kind = NativeErrorKind.EXPIRED;
+            else if (status == 413 || status == 429) kind = NativeErrorKind.LIMIT_EXCEEDED;
+        }
+        int status =
+                switch (kind) {
+                    case PERMISSION_DENIED -> 403;
+                    case EXPIRED -> 409;
+                    case LIMIT_EXCEEDED -> 429;
+                    case UNSUPPORTED -> 422;
+                };
+        String description =
+                error.getMessage() == null
+                        ? "The native operation could not be completed"
+                        : error.getMessage();
+        var response = new NativeError(kind, description, message, requestId);
+        sendBytes(
+                context,
+                requestId,
+                GSON.toJson(response).getBytes(CharsetUtil.UTF_8),
                 "application/json; charset=utf-8",
                 HttpResponseStatus.valueOf(status));
     }

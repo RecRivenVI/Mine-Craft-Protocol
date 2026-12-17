@@ -1,6 +1,12 @@
 # Native V0 协议
 
-当前 OpenAPI 文档版本 `0.0.1-ui-m1`；`All 90 formal HTTP operations`。主体候选已有具名集中验证；审查修复及完整领域验收状态见[状态页](../project/status-milestones.md)。
+当前 OpenAPI 文档版本 `0.0.1-ui-m1`；`All 93 formal HTTP operations`。主体候选已有具名集中验证；审查修复及完整领域验收状态见[状态页](../project/status-milestones.md)。
+
+重构入口 `/v0/native/read`、`/v0/native/command` 和 `/v0/native/focus` 使用 OpenAPI 生成的外壳。结构参考由 `:protocol_schema:generateNativeReference` 生成。静态实现与游戏内待验证项见[重构账本](../project/ledger-refactor.md)。
+
+注册表读取可按 ID 或以 `#` 开头的原版标签查询。普通远端可读已加载的客户端方块和注册表，服务器方块实体与实体 NBT 由拥有该世界的服务器读取。已批准扩展包沿用现有注册、权限和预算，扩展 Provider 的自有数据保留原载荷。
+
+自有服务器的命令以 `Agent` 执行。普通远端的单点命令按玩家收到的命令树和绝对位置提交，`submitted` 表示已交给原版连接，后续效果需独立读回。生命、饥饿和速度可通过拥有该世界的服务器进行直接原版编辑。两条路径都验证观察版本。证据分类只在显式请求时出现在回执中。
 
 ## 本地扩展包
 

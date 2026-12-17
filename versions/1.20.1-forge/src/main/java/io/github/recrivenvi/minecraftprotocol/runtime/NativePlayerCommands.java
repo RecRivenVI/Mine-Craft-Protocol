@@ -25,6 +25,63 @@ final class NativePlayerCommands {
 
     record Configuration(PlayerCommandGate.ConfigurationKind kind, String command) {}
 
+    static String revisionBoundRemoteCommand(
+            Minecraft client,
+            io.github.recrivenvi.minecraftprotocol.nativeprotocol.NativeCommandRequest request) {
+        var connection = client.getConnection();
+        var target = request.resource().position();
+        if (connection == null
+                || target == null
+                || request.kind()
+                        != io.github.recrivenvi.minecraftprotocol.nativeprotocol.NativeReadKind
+                                .BLOCK)
+            throw io.github.recrivenvi.minecraftprotocol.core.NativeSurface.unsupported(
+                    "Remote native submission requires a loaded block position");
+        String command =
+                request.command().startsWith("/")
+                        ? request.command().substring(1)
+                        : request.command();
+        var parsed = connection.getCommands().parse(command, connection.getSuggestionsProvider());
+        var nodes = parsed.getContext().getNodes();
+        try {
+            var error = net.minecraft.commands.Commands.getParseException(parsed);
+            if (error != null) throw error;
+            if (nodes.isEmpty()
+                    || !nodes.get(0).getNode().getName().equals("setblock")
+                    || parsed.getContext().getChild() != null)
+                throw io.github.recrivenvi.minecraftprotocol.core.NativeSurface.unsupported(
+                        "This revision binds one absolute setblock from the server command tree");
+            var position = parsed.getContext().getArguments().get("pos");
+            if (position == null)
+                throw io.github.recrivenvi.minecraftprotocol.core.NativeSurface.unsupported(
+                        "The remote command tree did not resolve a native position");
+            var reader = new com.mojang.brigadier.StringReader(position.getRange().get(command));
+            var x = net.minecraft.commands.arguments.coordinates.WorldCoordinate.parseInt(reader);
+            reader.skip();
+            var y = net.minecraft.commands.arguments.coordinates.WorldCoordinate.parseInt(reader);
+            reader.skip();
+            var z = net.minecraft.commands.arguments.coordinates.WorldCoordinate.parseInt(reader);
+            if (reader.canRead()
+                    || x.isRelative()
+                    || y.isRelative()
+                    || z.isRelative()
+                    || x.get(0) != target.x()
+                    || y.get(0) != target.y()
+                    || z.get(0) != target.z())
+                throw io.github.recrivenvi.minecraftprotocol.core.NativeSurface.unsupported(
+                        "The remote command does not address the observed absolute position");
+            return command;
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException invalid) {
+            var text =
+                    net.minecraft.network.chat.ComponentUtils.fromMessage(invalid.getRawMessage());
+            throw new io.github.recrivenvi.minecraftprotocol.core.NativeSurface.Failure(
+                    io.github.recrivenvi.minecraftprotocol.nativeprotocol.NativeErrorKind
+                            .UNSUPPORTED,
+                    text.getString(),
+                    NativeMinecraftWorld.component(connection.registryAccess(), text));
+        }
+    }
+
     static Runnable contextGuard(Minecraft client, Runnable authorization) {
         authorization.run();
         var player = client.player;

@@ -106,6 +106,8 @@ final class VanillaUiTree {
     JsonArray captureChildren(List<? extends GuiEventListener> listeners, ScreenRectangle clip) {
         JsonArray children = new JsonArray();
         for (GuiEventListener child : listeners) {
+            if (child instanceof NativeSlotControl || child instanceof NativeAdvancementControl)
+                continue;
             if (count >= 2048) {
                 truncated = true;
                 break;

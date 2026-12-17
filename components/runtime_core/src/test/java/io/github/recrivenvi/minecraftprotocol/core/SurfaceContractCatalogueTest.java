@@ -240,7 +240,7 @@ class SurfaceContractCatalogueTest {
                 expected,
                 actual,
                 "Formal routes cannot silently outgrow or disagree with the catalogue");
-        assertEquals(90, actual.size());
+        assertEquals(93, actual.size());
         assertEquals("getInstalledExtensions:READ_COMPATIBLE", actual.get("GET /v0/extensions"));
         assertEquals(
                 "getExtensionDocument:READ_COMPATIBLE", actual.get("GET /v0/extensions/document"));

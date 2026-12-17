@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.lang.reflect.Proxy;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -243,6 +244,64 @@ class PipelineTimingTest {
                                 callbacks::incrementAndGet,
                                 () -> CompletableFuture.completedFuture(new JsonObject())));
         assertEquals(1, callbacks.get());
+    }
+
+    @Test
+    void eatRequiresNativeFoodEvidenceAndRefusalNeverDispatchesInput() throws Exception {
+        for (boolean ready : new boolean[] {true, false}) {
+            var reads = new AtomicInteger();
+            var inputs = new java.util.ArrayList<Integer>();
+            var cleanups = new AtomicInteger();
+            var fallback = service(cleanups);
+            RuntimeService food =
+                    (RuntimeService)
+                            Proxy.newProxyInstance(
+                                    RuntimeService.class.getClassLoader(),
+                                    new Class<?>[] {RuntimeService.class},
+                                    (proxy, method, args) -> {
+                                        if (method.getName().equals("foodUse")) {
+                                            boolean first = reads.getAndIncrement() == 0;
+                                            return CompletableFuture.completedFuture(
+                                                    new PlayerWalk.FoodUse(
+                                                            "world",
+                                                            "minecraft:apple",
+                                                            first ? 2 : 1,
+                                                            first ? 12 : 16,
+                                                            ready,
+                                                            false,
+                                                            false,
+                                                            71));
+                                        }
+                                        if (method.getName().equals("key")) {
+                                            assertEquals(71, args[0]);
+                                            inputs.add((int) args[2]);
+                                        }
+                                        return method.invoke(fallback, args);
+                                    });
+            try (var engine = new AutomationEngine(food)) {
+                var result =
+                        engine.executePipeline(request("[{\"type\":\"world.eat\"}]"), () -> {});
+                if (ready) {
+                    var detail =
+                            result.get(4, TimeUnit.SECONDS)
+                                    .getAsJsonArray("steps")
+                                    .get(0)
+                                    .getAsJsonObject()
+                                    .getAsJsonObject("result");
+                    assertTrue(detail.get("confirmed").getAsBoolean());
+                    assertEquals(16, detail.get("nativeFoodLevel").getAsInt());
+                    assertEquals(java.util.List.of(1, 0), inputs);
+                } else {
+                    assertInstanceOf(
+                            NativeSurface.Failure.class,
+                            assertThrows(
+                                            ExecutionException.class,
+                                            () -> result.get(4, TimeUnit.SECONDS))
+                                    .getCause());
+                    assertTrue(inputs.isEmpty());
+                }
+            }
+        }
     }
 
     private static JsonObject request(String steps) {

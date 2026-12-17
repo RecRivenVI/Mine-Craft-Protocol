@@ -325,11 +325,19 @@ class InputPreconditionTransportTest {
             }
             assertNotNull(pipeline);
             var scopes = pipeline.getAsJsonObject("additionalScopesByStep");
-            assertEquals(16, scopes.size());
+            assertEquals(20, scopes.size());
             for (String type : new String[] {"ui.action", "ui.drag"})
                 assertEquals("ui", scopes.getAsJsonArray(type).get(0).getAsString());
-            for (String type : new String[] {"wait.until", "assert.that", "state.read"})
-                assertEquals("read", scopes.getAsJsonArray(type).get(0).getAsString());
+            for (String type :
+                    new String[] {
+                        "wait.until",
+                        "assert.that",
+                        "state.read",
+                        "world.navigate",
+                        "world.find",
+                        "world.eat",
+                        "world.pickup"
+                    }) assertEquals("read", scopes.getAsJsonArray(type).get(0).getAsString());
             assertTrue(scopes.getAsJsonArray("key.tap").isEmpty());
             assertFalse(scopes.has("internal.player.command"));
         }

@@ -1,11 +1,29 @@
 package io.github.recrivenvi.minecraftprotocol.core;
 
 import com.google.gson.JsonObject;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
+import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /** Dedicated operator surfaces; graphical/player input capabilities remain explicitly absent. */
 public final class ServerConsoleService extends HeadlessRuntimeService implements AutoCloseable {
+    @Override
+    public CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+        return worldDebug == null ? super.nativeRead(request) : worldDebug.nativeRead(request);
+    }
+
+    @Override
+    public CompletableFuture<NativeCommandReceipt> nativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        return worldDebug == null
+                ? super.nativeCommand(request, check, work)
+                : worldDebug.nativeCommand(request, check, work);
+    }
+
     @Override
     public io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts
             extensionLifetimeContexts() {

@@ -1,18 +1,16 @@
 # 可选扩展范围
 
-E1/E2/E3 是独立、非阻塞的 Optional Extensions，不扩大[Core](scope-core.md)交付合同，
-不进入现有 Phase 9/10 退出门槛，也不阻塞第一次 Developer Preview 或 Core 1.0。
+E1 和 E3 仍是独立可选研究。E2 已列入 1.0 的[重构阶段](ledger-refactor.md)，冻结 Developer Preview 的范围不变。
 
 ## 三项机会
 
 | 扩展 | 目标 | 当前安排 |
 | --- | --- | --- |
 | E1 Development Intelligence & Exploratory Debug | 远程探索式对象/代码调试、源码/制品/符号智能和人类 Inspector | PLANNED，不进入1.0 |
-| E2 Autonomous Gameplay | 自动寻路、长期自主游玩与游戏策略 | IDEA / RESEARCH，未实现 |
+| E2 Autonomous Gameplay | 真实动作、可取消技能、玩家路径规划与策略 | 已批准开展，静态实现与实测进度见账本 |
 | E3 Deterministic Graphics Acceptance & Render Forensics | 确定性图形验收、渲染取证、几何/资源/管线诊断 | IDEA / RESEARCH，未实现 |
 
-它们不是必需的 E1 → E2 → E3 顺序，可以部分开发、延期、取消或单独发布。
-采用范围文档不代表授权开始实施。
+E1 和 E3 仍由用户另行决定是否实施。
 
 ## 实施边界
 

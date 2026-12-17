@@ -14,6 +14,8 @@
         "MobEffectInstanceAccessor"
     ],
     "client": [
+        "NativeContainerNarrationMixin",
+        "NativeAdvancementNarrationMixin",
         "ConnectionMixin",
         "CommandBlockInputAccessor",
         "CommandItemInputAccessor",

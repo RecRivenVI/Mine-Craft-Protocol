@@ -1,7 +1,7 @@
 # MCP Companion 接口
 
 Companion 是独立 Node/TypeScript 工具组件，不内嵌 MCP server 到 Minecraft。
-Companion版本以组件package.json为唯一来源，MCP initialize的serverInfo.version直接读取该值；当前目录为 `publishes 26 static Tools`。
+Companion版本以组件package.json为唯一来源，MCP initialize的serverInfo.version直接读取该值；当前目录为 `publishes 29 static Tools`。
 当前实际 stdio initialize 核对值与 package.json 一致，未复现握手返回旧版本；外部不一致反馈应先核对其进程、入口及同源 dist，不能据此推定其他线程已更新。
 其依赖的 Native V0 合同版本为 `0.0.1-ui-m1`，以[OpenAPI](../../components/protocol_schema/src/main/openapi/minecraft-control-v0.json)的 info.version 为准，不等同于 Companion 包或握手版本。
 工具描述/Prompt 固定，不来自 Runtime 文本；大型 PNG/ZIP 用 minecraft:// Resources。

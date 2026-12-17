@@ -36,11 +36,13 @@ build/release仅是会被构建覆盖的收集位置，不是跨线程分发入�
 
 配置缓存设置及当前任务不兼容原因以 [gradle.properties](../../gradle.properties) 为准。
 
-Companion 的 Node 版本要求与 npm 依赖分别以其 `package.json`、`package-lock.json` 为准。
+Java 和 TypeScript 的原版协议外壳以及说明由同一 OpenAPI 文件生成，构建 Java 构件也需要 Node。Node 版本和 npm 依赖分别以 Companion 的 `package.json`、`package-lock.json` 为准。
 GitHub Actions 先按该版本要求准备 Node，再执行 `npm ci --include=dev`，
 最后运行 `check verifyRelease`；npm 缓存不替代依赖安装，TypeScript 与类型定义必须一并安装。
 
 ## 日常运行
+
+仓库日常实例默认提供 DEBUG 读取 scope。显式 scope 配置优先，发行构件的默认 scope 不变。
 
 ```powershell
 ./gradlew.bat :version:26.3-neoforge:runClient

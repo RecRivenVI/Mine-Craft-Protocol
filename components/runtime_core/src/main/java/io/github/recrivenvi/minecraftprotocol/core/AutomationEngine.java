@@ -3,8 +3,10 @@ package io.github.recrivenvi.minecraftprotocol.core;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.NativePosition;
 import io.github.recrivenvi.minecraftprotocol.safety.AgentPointer;
 import io.github.recrivenvi.minecraftprotocol.safety.InteractionPacing;
+import io.github.recrivenvi.minecraftprotocol.safety.WorldAim;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,7 +47,11 @@ public final class AutomationEngine implements AutoCloseable {
                     Map.entry("wait.until", List.of("read")),
                     Map.entry("assert.that", List.of("read")),
                     Map.entry("state.read", List.of("read")),
-                    Map.entry("world.action", List.of()));
+                    Map.entry("world.action", List.of()),
+                    Map.entry("world.find", List.of("read")),
+                    Map.entry("world.eat", List.of("read")),
+                    Map.entry("world.pickup", List.of("read")),
+                    Map.entry("world.navigate", List.of("read")));
 
     private final RuntimeService service;
     private final Consumer<JsonObject> authorizeStep;
@@ -1378,6 +1384,14 @@ public final class AutomationEngine implements AutoCloseable {
         String type = step.get("type").getAsString();
         return switch (type) {
             case "world.action" -> this.worldAction(step, execution);
+            case "world.navigate" -> this.walkTo(step, execution);
+            case "world.find" ->
+                    execution.track(
+                            service.findNavigationTarget(
+                                    readRegistrySelector(step, "blockId"),
+                                    readRegistrySelector(step, "entityType")));
+            case "world.eat" -> this.eat(execution);
+            case "world.pickup" -> this.pickup(step, execution);
             case "delay" ->
                     execution
                             .delay(
@@ -1448,6 +1462,329 @@ public final class AutomationEngine implements AutoCloseable {
             default ->
                     failed("UNSUPPORTED_PIPELINE_STEP", 400, "Unsupported pipeline step: " + type);
         };
+    }
+
+    private CompletableFuture<JsonObject> walkTo(JsonObject step, PipelineExecution execution) {
+        if (step.has("destination") == step.has("followEntity"))
+            return CompletableFuture.failedFuture(
+                    NativeSurface.unsupported("Specify one destination or loaded entity UUID"));
+        java.util.function.Supplier<CompletableFuture<NativePosition>> target;
+        int distance = 0;
+        boolean follow = step.has("followEntity");
+        if (follow) {
+            java.util.UUID uuid;
+            try {
+                uuid = java.util.UUID.fromString(step.get("followEntity").getAsString());
+            } catch (IllegalArgumentException
+                    | IllegalStateException
+                    | UnsupportedOperationException invalid) {
+                return CompletableFuture.failedFuture(
+                        NativeSurface.unsupported("Invalid entity UUID"));
+            }
+            target = () -> service.navigationEntity(uuid);
+            distance = integer(step, "stopDistance", 2);
+            if (distance < 1 || distance > 5)
+                return CompletableFuture.failedFuture(
+                        NativeSurface.unsupported("stopDistance must be 1–5"));
+        } else {
+            JsonObject coordinates = requiredObject(step, "destination");
+            var destination =
+                    new NativePosition(
+                            requiredInt(coordinates, "x"),
+                            requiredInt(coordinates, "y"),
+                            requiredInt(coordinates, "z"));
+            target = () -> CompletableFuture.completedFuture(destination);
+        }
+        return walkRoute(target, distance, execution, 0, 0, null);
+    }
+
+    private CompletableFuture<JsonObject> walkRoute(
+            java.util.function.Supplier<CompletableFuture<NativePosition>> target,
+            int distance,
+            PipelineExecution execution,
+            int cells,
+            int replans,
+            String context) {
+        execution.checkActive();
+        if (cells >= 96 || replans > 3)
+            return CompletableFuture.failedFuture(
+                    NativeSurface.expired("The bounded navigation route did not settle"));
+        return execution
+                .track(target.get())
+                .thenCompose(
+                        destination ->
+                                execution
+                                        .track(service.navigationTerrain())
+                                        .thenCompose(
+                                                terrain -> {
+                                                    if (context != null
+                                                            && !context.equals(terrain.context()))
+                                                        throw NativeSurface.expired(
+                                                                "The native player or world changed during navigation");
+                                                    var route =
+                                                            PlayerWalk.route(
+                                                                    terrain, destination, distance);
+                                                    JsonObject progress =
+                                                            simpleResult("world.navigate");
+                                                    progress.addProperty(
+                                                            "arrived", route.isEmpty());
+                                                    progress.addProperty("traversedCells", cells);
+                                                    progress.addProperty(
+                                                            "remainingCells", route.size());
+                                                    JsonObject coordinates = new JsonObject();
+                                                    coordinates.addProperty("x", destination.x());
+                                                    coordinates.addProperty("y", destination.y());
+                                                    coordinates.addProperty("z", destination.z());
+                                                    progress.add("destination", coordinates);
+                                                    execution.skillProgress = progress;
+                                                    if (route.isEmpty())
+                                                        return CompletableFuture.completedFuture(
+                                                                progress);
+                                                    return walkCell(
+                                                                    route.get(0),
+                                                                    execution,
+                                                                    0,
+                                                                    terrain.context())
+                                                            .thenCompose(
+                                                                    reached ->
+                                                                            walkRoute(
+                                                                                    target,
+                                                                                    distance,
+                                                                                    execution,
+                                                                                    cells
+                                                                                            + (reached
+                                                                                                    ? 1
+                                                                                                    : 0),
+                                                                                    replans
+                                                                                            + (reached
+                                                                                                    ? 0
+                                                                                                    : 1),
+                                                                                    terrain
+                                                                                            .context()));
+                                                }));
+    }
+
+    private static String readRegistrySelector(JsonObject step, String key) {
+        var value = step.get(key);
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                ? value.getAsString()
+                : null;
+    }
+
+    private CompletableFuture<JsonObject> eat(PipelineExecution execution) {
+        return execution
+                .track(service.foodUse())
+                .thenCompose(
+                        start -> {
+                            if (!start.ready())
+                                throw NativeSurface.unsupported(
+                                        "The native player cannot eat the held stack");
+                            execution.skillProgress = simpleResult("world.eat");
+                            return execution
+                                    .effect(() -> foodInput(start, 1))
+                                    .thenCompose(ignored -> waitForFood(start, execution, 0))
+                                    .thenCompose(
+                                            after ->
+                                                    execution
+                                                            .effect(() -> foodInput(start, 0))
+                                                            .thenApply(
+                                                                    ignored -> {
+                                                                        JsonObject result =
+                                                                                simpleResult(
+                                                                                        "world.eat");
+                                                                        result.addProperty(
+                                                                                "nativeFoodLevel",
+                                                                                after.foodLevel());
+                                                                        result.addProperty(
+                                                                                "confirmed", true);
+                                                                        return result;
+                                                                    }));
+                        });
+    }
+
+    private CompletableFuture<JsonObject> pickup(JsonObject step, PipelineExecution execution) {
+        java.util.UUID uuid;
+        try {
+            uuid = java.util.UUID.fromString(readRegistrySelector(step, "itemEntity"));
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            return CompletableFuture.failedFuture(
+                    NativeSurface.unsupported("Pickup requires an item entity UUID"));
+        }
+        return execution
+                .track(service.pickupState(uuid, null))
+                .thenCompose(
+                        start ->
+                                walkRoute(
+                                                () -> service.navigationEntity(uuid),
+                                                0,
+                                                execution,
+                                                0,
+                                                0,
+                                                start.context())
+                                        .handle(
+                                                (ignored, failure) -> {
+                                                    if (failure != null
+                                                            && !(unwrap(failure)
+                                                                    instanceof
+                                                                    NativeSurface.Failure))
+                                                        throw new CompletionException(
+                                                                unwrap(failure));
+                                                    return failure;
+                                                })
+                                        .thenCompose(
+                                                failure ->
+                                                        verifyPickup(
+                                                                uuid, start, execution, failure,
+                                                                0)));
+    }
+
+    private CompletableFuture<JsonObject> verifyPickup(
+            java.util.UUID uuid,
+            PlayerWalk.Pickup start,
+            PipelineExecution execution,
+            Throwable routeFailure,
+            int ticks) {
+        execution.checkActive();
+        return execution
+                .track(service.pickupState(uuid, start.item()))
+                .thenCompose(
+                        current -> {
+                            if (!current.context().equals(start.context()))
+                                throw NativeSurface.expired(
+                                        "Player or world changed during pickup");
+                            int gained = current.inventoryCount() - start.inventoryCount();
+                            if (gained > 0 && current.remainingCount() < start.remainingCount()) {
+                                var result = simpleResult("world.pickup");
+                                result.addProperty("item", start.item());
+                                result.addProperty("inventoryIncrease", gained);
+                                result.addProperty(
+                                        "remainingEntityCount", current.remainingCount());
+                                return CompletableFuture.completedFuture(result);
+                            }
+                            if (ticks >= 20)
+                                return CompletableFuture.failedFuture(
+                                        routeFailure == null
+                                                ? NativeSurface.expired(
+                                                        "No native inventory and item entity change confirmed pickup")
+                                                : unwrap(routeFailure));
+                            return execution
+                                    .delay(50)
+                                    .thenCompose(
+                                            ignored ->
+                                                    verifyPickup(
+                                                            uuid,
+                                                            start,
+                                                            execution,
+                                                            routeFailure,
+                                                            ticks + 1));
+                        });
+    }
+
+    private CompletableFuture<JsonObject> foodInput(PlayerWalk.FoodUse state, int action) {
+        return state.mouseButton()
+                ? service.mouseButton(state.binding(), action, 0)
+                : service.key(state.binding(), 0, action, 0);
+    }
+
+    private CompletableFuture<PlayerWalk.FoodUse> waitForFood(
+            PlayerWalk.FoodUse start, PipelineExecution execution, int ticks) {
+        return execution
+                .delay(50)
+                .thenCompose(ignored -> execution.track(service.foodUse()))
+                .thenCompose(
+                        current -> {
+                            if (!start.context().equals(current.context()))
+                                throw NativeSurface.expired("Player or world changed while eating");
+                            if (current.foodLevel() > start.foodLevel()
+                                    || (current.count() < start.count()
+                                            && current.item().equals(start.item()))
+                                    || (start.count() == 1 && current.count() == 0))
+                                return CompletableFuture.completedFuture(current);
+                            if (!current.item().equals(start.item())
+                                    || ticks >= 100
+                                    || !current.using() && ticks >= 5)
+                                throw NativeSurface.expired(
+                                        "Vanilla did not confirm eating the held stack");
+                            return waitForFood(start, execution, ticks + 1);
+                        });
+    }
+
+    private CompletableFuture<Boolean> walkCell(
+            NativePosition cell, PipelineExecution execution, int pulses, String context) {
+        return execution
+                .track(service.navigationPose(cell))
+                .thenCompose(
+                        pose -> {
+                            if (!context.equals(pose.context()))
+                                throw NativeSurface.expired(
+                                        "The native player or world changed during navigation");
+                            double dx = cell.x() + .5 - pose.x(), dz = cell.z() + .5 - pose.z();
+                            double distance = Math.hypot(dx, dz);
+                            if (distance <= .28
+                                    && pose.grounded()
+                                    && Math.abs(cell.y() - pose.y()) < .5)
+                                return CompletableFuture.completedFuture(true);
+                            if (!pose.nextSafe()
+                                    || pulses >= 24
+                                    || Math.abs(cell.y() - pose.y()) > 1.5)
+                                return CompletableFuture.completedFuture(false);
+                            if (distance <= .28)
+                                return execution
+                                        .delay(50)
+                                        .thenCompose(
+                                                ignored ->
+                                                        walkCell(
+                                                                cell,
+                                                                execution,
+                                                                pulses + 1,
+                                                                context));
+                            double desiredYaw = Math.toDegrees(Math.atan2(-dx, dz));
+                            double yawError = ((desiredYaw - pose.yaw()) % 360 + 540) % 360 - 180;
+                            if (Math.abs(yawError) > 12) {
+                                double delta =
+                                        WorldAim.delta(
+                                                dx,
+                                                0,
+                                                dz,
+                                                pose.yaw(),
+                                                0,
+                                                pose.sensitivity(),
+                                                false,
+                                                false)[0];
+                                return execution
+                                        .effect(() -> service.mouseDelta(delta, 0))
+                                        .thenCompose(ignored -> execution.delay(50))
+                                        .thenCompose(
+                                                ignored ->
+                                                        walkCell(
+                                                                cell,
+                                                                execution,
+                                                                pulses + 1,
+                                                                context));
+                            }
+                            JsonObject press = new JsonObject();
+                            press.addProperty("key", pose.forwardKey());
+                            press.addProperty("holdMs", distance < .5 ? 55 : 110);
+                            var movement =
+                                    pose.grounded() && cell.y() - pose.y() > .5
+                                            ? jumpForward(press, pose.jumpKey(), execution)
+                                            : keyTap(press, execution);
+                            return movement.thenCompose(
+                                    ignored -> walkCell(cell, execution, pulses + 1, context));
+                        });
+    }
+
+    private CompletableFuture<JsonObject> jumpForward(
+            JsonObject forward, int jump, PipelineExecution execution) {
+        JsonObject chord = new JsonObject();
+        var keys = new JsonArray();
+        keys.add(forward);
+        JsonObject jumpPress = new JsonObject();
+        jumpPress.addProperty("key", jump);
+        keys.add(jumpPress);
+        chord.add("keys", keys);
+        chord.addProperty("holdMs", 210);
+        return keyChord(chord, execution);
     }
 
     private CompletableFuture<JsonObject> commandChatReady(
@@ -2203,6 +2540,7 @@ public final class AutomationEngine implements AutoCloseable {
         private final Set<CompletableFuture<?>> children = ConcurrentHashMap.newKeySet();
         private final Set<ScheduledFuture<?>> scheduled = ConcurrentHashMap.newKeySet();
         private volatile CompletableFuture<?> currentStep;
+        private volatile JsonObject skillProgress;
         private volatile String cancellationReason;
         private int index;
         private final boolean raw;
@@ -2591,12 +2929,22 @@ public final class AutomationEngine implements AutoCloseable {
         }
     }
 
+    interface SkillProgress {
+        JsonObject progress();
+    }
+
     private static final class PipelineFuture extends CompletableFuture<JsonObject>
-            implements PlayerCommandEvidence.Source {
+            implements PlayerCommandEvidence.Source, SkillProgress {
         private final PipelineExecution execution;
 
         private PipelineFuture(PipelineExecution execution) {
             this.execution = execution;
+        }
+
+        @Override
+        public JsonObject progress() {
+            var progress = execution.skillProgress;
+            return progress == null ? null : progress.deepCopy();
         }
 
         @Override

@@ -1,13 +1,29 @@
 package io.github.recrivenvi.minecraftprotocol.core;
 
 import com.google.gson.JsonObject;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
+import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /** Dedicated authorization/lifecycle boundary; the Target owns all Minecraft resource semantics. */
 public final class ServerWorldDebug implements AutoCloseable {
     public interface Host extends AutoCloseable {
+        default CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+            return CompletableFuture.failedFuture(
+                    NativeSurface.unsupported("Native world adapter unavailable"));
+        }
+
+        default CompletableFuture<NativeCommandReceipt> nativeCommand(
+                NativeCommandRequest request,
+                Consumer<NativeSurface.Snapshot> check,
+                AgentControlSession.OperateWork work) {
+            return CompletableFuture.failedFuture(
+                    NativeSurface.unsupported("Native world adapter unavailable"));
+        }
+
         default io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts
                 extensionLifetimeContexts() {
             return io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts.empty();
@@ -68,6 +84,19 @@ public final class ServerWorldDebug implements AutoCloseable {
 
     public ServerWorldDebug(Host host) {
         this.host = java.util.Objects.requireNonNull(host);
+    }
+
+    CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+        requireOpen();
+        return host.nativeRead(request);
+    }
+
+    CompletableFuture<NativeCommandReceipt> nativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        requireOpen();
+        return host.nativeCommand(request, check, work);
     }
 
     public io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts

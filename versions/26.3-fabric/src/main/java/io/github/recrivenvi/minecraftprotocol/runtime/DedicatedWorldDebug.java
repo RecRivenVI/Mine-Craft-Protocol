@@ -3,10 +3,14 @@ package io.github.recrivenvi.minecraftprotocol.runtime;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import io.github.recrivenvi.minecraftprotocol.core.*;
+import io.github.recrivenvi.minecraftprotocol.core.NativeSurface;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
+import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
 
@@ -14,6 +18,23 @@ import net.minecraft.server.MinecraftServer;
  * The same Target-native world implementation serves integrated, dedicated and delegated owners.
  */
 public final class DedicatedWorldDebug implements ServerWorldDebug.Host {
+    @Override
+    public CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+        return NativeMinecraftWorld.onServer(
+                server,
+                () -> NativeMinecraftWorld.inspect(server, request.kind(), request.target()));
+    }
+
+    @Override
+    public CompletableFuture<NativeCommandReceipt> nativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        return NativeMinecraftWorld.onServer(
+                server,
+                () -> work.call(() -> NativeMinecraftWorld.command(server, request, check)));
+    }
+
     private final MinecraftServer server;
     private final String extensionWorldIdentity = java.util.UUID.randomUUID().toString();
 

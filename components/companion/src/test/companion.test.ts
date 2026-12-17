@@ -736,7 +736,7 @@ test('MCP Companion exposes static tools/resources and preserves data-plane trus
     assert.equal(client.getServerVersion()?.version, companionPackage.version, 'Actual MCP initialize serverInfo.version must come from package.json');
 
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 26);
+    assert.equal(listed.tools.length, 29);
     const diagnosticsTool = listed.tools.find(tool => tool.name === 'minecraft_diagnostics')!;
     assert.ok(diagnosticsTool.inputSchema.required?.includes('kind'));
     assert.match(diagnosticsTool.description ?? '', /kind is required/);

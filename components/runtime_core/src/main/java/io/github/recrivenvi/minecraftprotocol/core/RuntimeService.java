@@ -1,11 +1,61 @@
 package io.github.recrivenvi.minecraftprotocol.core;
 
 import com.google.gson.JsonObject;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
 import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 public interface RuntimeService {
+    default CompletableFuture<JsonObject> findNavigationTarget(String blockId, String entityType) {
+        return CompletableFuture.failedFuture(NativeSurface.unsupported("No loaded player world"));
+    }
+
+    default CompletableFuture<PlayerWalk.FoodUse> foodUse() {
+        return CompletableFuture.failedFuture(NativeSurface.unsupported("No native held-item use"));
+    }
+
+    default CompletableFuture<PlayerWalk.Pickup> pickupState(java.util.UUID uuid, String item) {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("No native item pickup state"));
+    }
+
+    default CompletableFuture<NativePosition> navigationEntity(java.util.UUID uuid) {
+        return CompletableFuture.failedFuture(NativeSurface.unsupported("No loaded player world"));
+    }
+
+    default CompletableFuture<PlayerWalk.Terrain> navigationTerrain() {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("Player pathfinding is unavailable on this surface"));
+    }
+
+    default CompletableFuture<PlayerWalk.Pose> navigationPose(NativePosition next) {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("Player movement is unavailable on this surface"));
+    }
+
+    default CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("Native read is unavailable on this surface"));
+    }
+
+    default CompletableFuture<NativeCommandReceipt> nativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> checkBeforeCommand,
+            AgentControlSession.OperateWork work) {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("Native command is unavailable on this surface"));
+    }
+
+    default CompletableFuture<NativeFocusReceipt> nativeFocus(
+            NativeFocusRequest request,
+            Consumer<NativeSurface.Snapshot> checkBeforeFocus,
+            AgentControlSession.OperateWork work) {
+        return CompletableFuture.failedFuture(
+                NativeSurface.unsupported("Native focus is unavailable on this surface"));
+    }
+
     default io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts
             extensionLifetimeContexts() {
         return io.github.recrivenvi.minecraftprotocol.api.extension.LifetimeContexts.empty();

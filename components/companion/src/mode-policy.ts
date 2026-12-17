@@ -1,5 +1,8 @@
 // Static discovery metadata only. Native Runtime performs authorization and intent checks.
 export const TOOL_MODE_POLICY = {
+  "minecraft_read_native":{"default":"READ_COMPATIBLE"},
+  "minecraft_command_native":{"default":"OPERATE_OR_TAKEOVER"},
+  "minecraft_focus_native_ui":{"default":"OPERATE_OR_TAKEOVER"},
   "minecraft_read_storage":{"default":"READ_COMPATIBLE"},
   "minecraft_server_console": {"discriminator":"action","actions":{"read":"READ_COMPATIBLE","complete":"READ_COMPATIBLE","execute":"OPERATE_OR_TAKEOVER"}},
   "minecraft_get_session": {

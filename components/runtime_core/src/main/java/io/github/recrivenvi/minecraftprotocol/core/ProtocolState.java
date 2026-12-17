@@ -218,7 +218,14 @@ public final class ProtocolState implements AutoCloseable {
             configured = System.getenv("MCP_RUNTIME_SCOPES");
         }
         if (configured == null || configured.isBlank()) {
-            return headless ? Set.of("read", "event", "control", "diagnostics") : DEFAULT_SCOPES;
+            Set<String> defaults =
+                    headless ? Set.of("read", "event", "control", "diagnostics") : DEFAULT_SCOPES;
+            if (!Boolean.getBoolean("mine_craft_protocol.developmentScopes")) return defaults;
+            Set<String> development = new LinkedHashSet<>(defaults);
+            development.add("debug");
+            development.add("debug.world.read");
+            if (!headless) development.add("debug.ui.read");
+            return Set.copyOf(development);
         }
         Set<String> scopes = new LinkedHashSet<>();
         for (String value : configured.split(",")) {
@@ -1949,7 +1956,9 @@ public final class ProtocolState implements AutoCloseable {
                                 && details.get("actualHit").isJsonObject())
                             this.errorDetails =
                                     WorldHitEvidence.details(details.getAsJsonObject("actualHit"));
-                    } else if (cause instanceof TimeoutException)
+                    } else if (cause instanceof NativeSurface.Failure nativeFailure)
+                        this.errorCode = nativeFailure.kind().name();
+                    else if (cause instanceof TimeoutException)
                         this.errorCode = "OPERATION_TIMEOUT";
                     boolean timedOut =
                             cause instanceof TimeoutException
@@ -2038,6 +2047,10 @@ public final class ProtocolState implements AutoCloseable {
                 }
             }
             if (capturedResult != null) json.add("result", capturedResult);
+            if (this.future instanceof AutomationEngine.SkillProgress skill) {
+                JsonObject progress = skill.progress();
+                if (progress != null) json.add("skillProgress", progress);
+            }
             if (this.error != null) json.addProperty("error", this.error);
             if (this.errorCode != null) json.addProperty("errorCode", this.errorCode);
             if (this.errorDetails != null) json.add("errorDetails", this.errorDetails.deepCopy());

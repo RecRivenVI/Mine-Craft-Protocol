@@ -40,12 +40,15 @@ export class RuntimeError extends Error {
   readonly actualHit?: JsonObject;
   readonly resourceRevision?: JsonObject;
   readonly readiness?: JsonObject;
+  readonly nativeMessage?: JsonValue;
 
   constructor(code: string, status: number, message: string, requestId?: string, details?: JsonObject) {
     super(message);
     this.name = 'RuntimeError';
     this.code = code;
     this.status = status;
+    if (['permission_denied', 'expired', 'limit_exceeded', 'unsupported'].includes(code)
+        && details?.nativeMessage !== undefined) this.nativeMessage = details.nativeMessage;
     if (requestId !== undefined) this.requestId = requestId;
     const readiness = details?.readiness;
     if (['ASSERTION_FAILED', 'WAIT_TIMEOUT'].includes(code) && readiness

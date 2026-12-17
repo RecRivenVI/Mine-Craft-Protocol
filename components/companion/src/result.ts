@@ -50,6 +50,7 @@ export async function asToolResult(operation: () => Promise<JsonValue>): Promise
         } : {}),
         ...(runtime?.actualHit ? {actualHit:runtime.actualHit} : {}),
         ...(runtime?.readiness ? {readiness: runtime.readiness} : {}),
+        ...(runtime?.nativeMessage !== undefined ? {nativeMessage: runtime.nativeMessage} : {}),
         ...(runtime?.resourceRevision ?? {}),
         ...(runtime?.requestId ? { requestId: runtime.requestId } : {})
       },

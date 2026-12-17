@@ -4,6 +4,8 @@
     "package": "io.github.recrivenvi.minecraftprotocol.mixin",
     "compatibilityLevel": "JAVA_25",
     "client": [
+        "NativeContainerNarrationMixin",
+        "NativeAdvancementNarrationMixin",
         "WorldChunkRevisionMixin",
         "WorldPickInvoker",
         "HudUiAccessor",

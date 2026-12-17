@@ -9,7 +9,9 @@ import io.github.recrivenvi.minecraftprotocol.ProtocolIdentity;
 import io.github.recrivenvi.minecraftprotocol.core.AutomationEngine;
 import io.github.recrivenvi.minecraftprotocol.core.DebugMutationAuthorization;
 import io.github.recrivenvi.minecraftprotocol.core.DeepObservationRequestContext;
+import io.github.recrivenvi.minecraftprotocol.core.NativeSurface;
 import io.github.recrivenvi.minecraftprotocol.core.Phase9AExperimentalService;
+import io.github.recrivenvi.minecraftprotocol.core.PlayerWalk;
 import io.github.recrivenvi.minecraftprotocol.core.ProtocolState;
 import io.github.recrivenvi.minecraftprotocol.core.ProviderExecutionEngine;
 import io.github.recrivenvi.minecraftprotocol.core.RuntimeTransport;
@@ -17,6 +19,7 @@ import io.github.recrivenvi.minecraftprotocol.core.UiItemDataGuard;
 import io.github.recrivenvi.minecraftprotocol.gui.AutomationDiagnosticScreen;
 import io.github.recrivenvi.minecraftprotocol.mixin.MouseHandlerAccessor;
 import io.github.recrivenvi.minecraftprotocol.mixin.MouseHandlerInvoker;
+import io.github.recrivenvi.minecraftprotocol.nativeprotocol.*;
 import io.github.recrivenvi.minecraftprotocol.safety.AgentControlSession;
 import io.github.recrivenvi.minecraftprotocol.safety.AgentInputContext;
 import java.io.IOException;
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -2034,6 +2038,174 @@ public final class ForgeRuntime implements Phase9AExperimentalService {
                     json.addProperty("menuRevision", this.menuRevision);
                     return json;
                 });
+    }
+
+    @Override
+    public CompletableFuture<PlayerWalk.Terrain> navigationTerrain() {
+        return onClient(() -> NativePlayerNavigation.terrain(requireClient()));
+    }
+
+    @Override
+    public CompletableFuture<NativePosition> navigationEntity(java.util.UUID uuid) {
+        return onClient(() -> NativePlayerNavigation.entity(requireClient(), uuid));
+    }
+
+    @Override
+    public CompletableFuture<JsonObject> findNavigationTarget(String blockId, String entityType) {
+        return onClient(() -> NativePlayerNavigation.find(requireClient(), blockId, entityType));
+    }
+
+    @Override
+    public CompletableFuture<PlayerWalk.FoodUse> foodUse() {
+        return onClient(() -> NativePlayerNavigation.foodUse(requireClient()));
+    }
+
+    @Override
+    public CompletableFuture<PlayerWalk.Pickup> pickupState(java.util.UUID uuid, String item) {
+        return onClient(() -> NativePlayerNavigation.pickup(requireClient(), uuid, item));
+    }
+
+    @Override
+    public CompletableFuture<PlayerWalk.Pose> navigationPose(NativePosition next) {
+        return onClient(() -> NativePlayerNavigation.pose(requireClient(), next));
+    }
+
+    @Override
+    public CompletableFuture<NativeSurface.Snapshot> nativeRead(NativeReadRequest request) {
+        if (request.kind() == NativeReadKind.SCREEN) return onClient(() -> nativeUi().snapshot());
+        if (request.kind() == NativeReadKind.WORLD_PARTS)
+            return onClient(() -> nativeWorldParts(request.target()));
+        return onClient(() -> requireClient().getSingleplayerServer())
+                .thenCompose(
+                        server ->
+                                server == null
+                                        ? onClient(
+                                                () ->
+                                                        remoteNativeRead(
+                                                                request.kind(), request.target()))
+                                        : NativeMinecraftWorld.onServer(
+                                                server,
+                                                () ->
+                                                        NativeMinecraftWorld.inspect(
+                                                                server,
+                                                                request.kind(),
+                                                                request.target())));
+    }
+
+    private NativeSurface.Snapshot nativeWorldParts(NativeIdentity identity) {
+        var client = requireClient();
+        var parent = remoteNativeRead(NativeReadKind.BLOCK, identity).objects().get(0).identity();
+        var query = new JsonObject();
+        query.addProperty("x", parent.position().x());
+        query.addProperty("y", parent.position().y());
+        query.addProperty("z", parent.position().z());
+        var captured = WorldClientSnapshot.capture("block", query, this.worldTargeting);
+        var parts =
+                io.github.recrivenvi.minecraftprotocol.core.NativeExtensionProjection.worldParts(
+                        parent, captured);
+        return new NativeSurface.Snapshot(
+                "world-parts:" + parent.dimension() + ":" + parent.position(),
+                Integer.toHexString(System.identityHashCode(client.level)),
+                parts,
+                io.github.recrivenvi.minecraftprotocol.core.NativeExtensionProjection
+                        .worldPartsRevision(parts));
+    }
+
+    private NativeSurface.Snapshot remoteNativeRead(NativeReadKind kind, NativeIdentity target) {
+        var level = requireClient().level;
+        if (level == null) throw NativeSurface.unsupported("No loaded client world");
+        return switch (kind) {
+            case BLOCK -> NativeMinecraftWorld.block(level, target);
+            case REGISTRY -> NativeMinecraftWorld.registry(level, target);
+            default ->
+                    throw NativeSurface.unsupported(
+                            "No authorized server owner for this native resource");
+        };
+    }
+
+    @Override
+    public CompletableFuture<NativeCommandReceipt> nativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        return onClient(() -> requireClient().getSingleplayerServer())
+                .thenCompose(
+                        server ->
+                                server == null
+                                        ? remoteNativeCommand(request, check, work)
+                                        : NativeMinecraftWorld.onServer(
+                                                server,
+                                                () ->
+                                                        work.call(
+                                                                () ->
+                                                                        NativeMinecraftWorld
+                                                                                .command(
+                                                                                        server,
+                                                                                        request,
+                                                                                        check))));
+    }
+
+    private CompletableFuture<NativeCommandReceipt> remoteNativeCommand(
+            NativeCommandRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        return onOperatingClient(
+                work,
+                () -> {
+                    Minecraft client = requireClient();
+                    if (request.direct() != null)
+                        throw NativeSurface.unsupported(
+                                "Direct native edits require the authorized server owner");
+                    if (client.getSingleplayerServer() != null)
+                        throw NativeSurface.expired("Server ownership changed before submission");
+                    Runnable context = NativePlayerCommands.contextGuard(client, () -> {});
+                    Runnable guard =
+                            () -> {
+                                context.run();
+                                check.accept(remoteNativeRead(request.kind(), request.resource()));
+                            };
+                    String command =
+                            NativePlayerCommands.revisionBoundRemoteCommand(client, request);
+                    var connection = client.getConnection();
+                    try (var dispatch =
+                            this.commandGate.enterNative(
+                                    command, guard, java.util.UUID.randomUUID().toString())) {
+                        guard.run();
+                        connection.sendCommand(command);
+                    }
+                    return new NativeCommandReceipt(
+                            client.player.getName().getString(),
+                            null,
+                            "submitted",
+                            null,
+                            java.util.List.of(),
+                            net.minecraft.SharedConstants.getCurrentVersion().getName());
+                });
+    }
+
+    @Override
+    public CompletableFuture<NativeFocusReceipt> nativeFocus(
+            NativeFocusRequest request,
+            Consumer<NativeSurface.Snapshot> check,
+            AgentControlSession.OperateWork work) {
+        return onClient(
+                () ->
+                        work.call(
+                                () ->
+                                        nativeUi()
+                                                .focus(
+                                                        request,
+                                                        check,
+                                                        net.minecraft.SharedConstants
+                                                                .getCurrentVersion()
+                                                                .getName())));
+    }
+
+    private NativeMinecraftUi nativeUi() {
+        return new NativeMinecraftUi(
+                requireClient(),
+                this::interactionIdentity,
+                () -> extensionUi == null ? null : snapshotUiTree(false));
     }
 
     @Override
